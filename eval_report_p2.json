@@ -27,11 +27,11 @@
       },
       "tax_amount": {
         "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0,
-        "tp": 8,
+        "recall": 0.875,
+        "f1": 0.9333,
+        "tp": 7,
         "fp": 0,
-        "fn": 0
+        "fn": 1
       },
       "seller_name": {
         "precision": 1.0,
@@ -58,13 +58,13 @@
         "fn": 0
       }
     },
-    "micro_f1": 1.0,
+    "micro_f1": 0.9926,
     "micro_precision": 1.0,
-    "micro_recall": 1.0,
+    "micro_recall": 0.9853,
     "n_samples": 10,
-    "tp": 68,
+    "tp": 67,
     "fp": 0,
-    "fn": 0
+    "fn": 1
   },
   "taxi": {
     "per_field": {
@@ -94,11 +94,11 @@
       },
       "tax_amount": {
         "precision": 1.0,
-        "recall": 1.0,
-        "f1": 1.0,
-        "tp": 7,
+        "recall": 0.4286,
+        "f1": 0.6,
+        "tp": 3,
         "fp": 0,
-        "fn": 0
+        "fn": 4
       },
       "seller_name": {
         "precision": 1.0,
@@ -125,31 +125,31 @@
         "fn": 0
       }
     },
-    "micro_f1": 1.0,
+    "micro_f1": 0.9574,
     "micro_precision": 1.0,
-    "micro_recall": 1.0,
+    "micro_recall": 0.9184,
     "n_samples": 7,
-    "tp": 49,
+    "tp": 45,
     "fp": 0,
-    "fn": 0
+    "fn": 4
   },
   "scan": {
     "per_field": {
       "invoice_number": {
-        "precision": 0.5263,
-        "recall": 0.5263,
-        "f1": 0.5263,
-        "tp": 10,
-        "fp": 9,
-        "fn": 9
+        "precision": 0.4737,
+        "recall": 0.4737,
+        "f1": 0.4737,
+        "tp": 9,
+        "fp": 10,
+        "fn": 10
       },
       "issue_date": {
-        "precision": 0.8421,
-        "recall": 0.8421,
-        "f1": 0.8421,
-        "tp": 16,
-        "fp": 3,
-        "fn": 3
+        "precision": 0.8947,
+        "recall": 0.8947,
+        "f1": 0.8947,
+        "tp": 17,
+        "fp": 2,
+        "fn": 2
       },
       "total_amount": {
         "precision": 0.7368,
@@ -160,11 +160,11 @@
         "fn": 4
       },
       "tax_amount": {
-        "precision": 0.2632,
+        "precision": 0.4167,
         "recall": 0.625,
-        "f1": 0.3704,
+        "f1": 0.5,
         "tp": 5,
-        "fp": 14,
+        "fp": 7,
         "fn": 3
       },
       "seller_name": {
@@ -176,47 +176,47 @@
         "fn": 1
       },
       "seller_tax_id": {
-        "precision": 0.5263,
-        "recall": 0.8333,
-        "f1": 0.6452,
-        "tp": 10,
-        "fp": 9,
-        "fn": 2
+        "precision": 0.4211,
+        "recall": 0.6667,
+        "f1": 0.5161,
+        "tp": 8,
+        "fp": 11,
+        "fn": 4
       },
       "buyer_name": {
-        "precision": 0.2778,
-        "recall": 0.7143,
-        "f1": 0.4,
-        "tp": 5,
-        "fp": 13,
-        "fn": 2
+        "precision": 0.1667,
+        "recall": 0.4286,
+        "f1": 0.24,
+        "tp": 3,
+        "fp": 15,
+        "fn": 4
       }
     },
-    "micro_f1": 0.6195,
-    "micro_precision": 0.5303,
-    "micro_recall": 0.7447,
+    "micro_f1": 0.6027,
+    "micro_precision": 0.528,
+    "micro_recall": 0.7021,
     "n_samples": 19,
-    "tp": 70,
-    "fp": 62,
-    "fn": 24
+    "tp": 66,
+    "fp": 59,
+    "fn": 28
   },
   "all": {
     "per_field": {
       "invoice_number": {
-        "precision": 0.75,
-        "recall": 0.75,
-        "f1": 0.75,
-        "tp": 27,
-        "fp": 9,
-        "fn": 9
+        "precision": 0.7222,
+        "recall": 0.7222,
+        "f1": 0.7222,
+        "tp": 26,
+        "fp": 10,
+        "fn": 10
       },
       "issue_date": {
-        "precision": 0.9167,
-        "recall": 0.9167,
-        "f1": 0.9167,
-        "tp": 33,
-        "fp": 3,
-        "fn": 3
+        "precision": 0.9444,
+        "recall": 0.9444,
+        "f1": 0.9444,
+        "tp": 34,
+        "fp": 2,
+        "fn": 2
       },
       "total_amount": {
         "precision": 0.8611,
@@ -227,12 +227,12 @@
         "fn": 4
       },
       "tax_amount": {
-        "precision": 0.5882,
-        "recall": 0.8696,
-        "f1": 0.7018,
-        "tp": 20,
-        "fp": 14,
-        "fn": 3
+        "precision": 0.6818,
+        "recall": 0.6522,
+        "f1": 0.6667,
+        "tp": 15,
+        "fp": 7,
+        "fn": 8
       },
       "seller_name": {
         "precision": 0.75,
@@ -243,28 +243,28 @@
         "fn": 1
       },
       "seller_tax_id": {
-        "precision": 0.75,
-        "recall": 0.931,
-        "f1": 0.8308,
-        "tp": 27,
-        "fp": 9,
-        "fn": 2
+        "precision": 0.6944,
+        "recall": 0.8621,
+        "f1": 0.7692,
+        "tp": 25,
+        "fp": 11,
+        "fn": 4
       },
       "buyer_name": {
-        "precision": 0.6286,
-        "recall": 0.9167,
-        "f1": 0.7458,
-        "tp": 22,
-        "fp": 13,
-        "fn": 2
+        "precision": 0.5714,
+        "recall": 0.8333,
+        "f1": 0.678,
+        "tp": 20,
+        "fp": 15,
+        "fn": 4
       }
     },
-    "micro_f1": 0.813,
-    "micro_precision": 0.751,
-    "micro_recall": 0.8863,
+    "micro_f1": 0.7946,
+    "micro_precision": 0.7511,
+    "micro_recall": 0.8436,
     "n_samples": 36,
-    "tp": 187,
-    "fp": 62,
-    "fn": 24
+    "tp": 178,
+    "fp": 59,
+    "fn": 33
   }
 }
