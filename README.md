@@ -8,7 +8,7 @@
 | Tool | 做什么 | 依赖 |
 |------|--------|------|
 | `extract_fields` | 从票据文件抽取 7 字段 JSON | `minicpm-ocr-1_0@q8_0` |
-| `verify_ledger` | 确定性台账核验（10 条规则） | 无（纯 Python） |
+| `verify_ledger` | 确定性台账核验（纯 Python） | 无 |
 | `ask_missing` | 判断缺项 + 生成追问 | `minicpm-v-4_7-1b@q8_0` |
 | `batch_extract_folder` | 扫描文件夹批量抽取 + 成功/失败统计 | `minicpm-ocr-1_0@q8_0` |
 | `batch_folder_to_ledger` | 文件夹 → 抽取 → 核验 → 导出台账（一行闭环） | `minicpm-ocr-1_0@q8_0` |
@@ -24,7 +24,9 @@
 | `.jpg` / `.jpeg` | 直接使用（零开销） |
 | `.webp` / `.heic` / `.bmp` / `.tiff` | 自动转 PNG（sips → Pillow 降级链） |
 
-> 已知边界：扩展名与实际编码不符的图片（如 WebP 文件被存成 `.jpg`）会在 LM Studio 加载阶段报 400，批量模式下会出现在 `failures` 列表中，不影响其他文件。
+> **编码自适应**：转换层按**文件魔术字节**识别真实格式（不再只看扩展名），WebP 被存成 `.jpg`、PNG 改名等都会自动纠正为正确 MIME 再送模型，避免 LM Studio 400。
+
+> **边界**：多页 PDF 目前只抽第一页（单张票据场景足够），多页合并尚未支持；跨页票据请先按页拆分。
 
 ## 性能
 
@@ -38,16 +40,16 @@
 | 单张稳态时延 | **1.05s** |
 | 批量吞吐（62 文件） | 108.6s，约 1.8s/张（含 PDF 转图） |
 | 纯 Python 核验 | 0.08ms / 张 |
-| 单测 | **29/29 通过** |
+| 单测 | **70/70 通过**（未装 openpyxl 时 xlsx 用例自动跳过） |
 
 ## 快速开始
 
 ### 1. 安装依赖
 
 ```bash
-pip install fastmcp
-# openpyxl 可选（用于导出 XLSX，没装自动降级 CSV）
-pip install openpyxl
+pip install -r requirements.txt   # 必装：fastmcp（已锁版本）
+# 可选：openpyxl（导出 XLSX，未装自动降级 CSV）、pypdf（PDF 文本层判类型，未装则类型归为 unknown）
+pip install openpyxl pypdf
 ```
 
 ### 2. 启动 LM Studio + 加载两个模型
@@ -86,13 +88,15 @@ python server.py
 ```bash
 # 正常票据全链路 PASS + 缺项票据追问
 python demo_p2.py
+# 指定任意票据跑含 OCR 的完整链路
+python demo_p2.py /path/to/发票.png
 ```
 
 ### 5. 跑单测
 
 ```bash
 python tests.py
-# Ran 29 tests in 0.002s — OK
+# Ran 70 tests — OK（覆盖核验/批量去重/增量落盘/导出/MCP 注册层）
 ```
 
 ### 6. 跑全量评测
@@ -229,6 +233,47 @@ while True:
 
 批量执行带实时进度（stderr），单文件失败不影响整批（continue-on-error），失败项单独归入 `failures`。
 
+## 发票类型（专/普）判定
+
+发票类型（专用发票 / 普通发票 / 数电专票 / 数电普票 / 旅客运输票）**不靠模型猜**，按确定性优先级：
+
+| 优先级 | 来源 | 说明 |
+|--------|------|------|
+| 1 | 人工标注 | `type_overrides.json` 按文件名标注，`PIAOLEDGER_TYPE_OVERRIDES` 可指向自定义文件 |
+| 2 | PDF 文本层 | `pypdf` 读票面标题（数电/电子发票为原生文本 PDF），确定性判定 |
+| 3 | 未知 | 图片/扫描件无法判定 → 标记「需人工确认」，**不采信模型输出** |
+
+- 抽取结果里 `invoice_type` 为最终值，`invoice_type_source` ∈ `manual` / `pdf-text` / `unknown`。
+- `pypdf` 为**可选依赖**：未安装时 PDF 也归为 `unknown`，不影响其它功能。
+- 新增人工标注：在 `type_overrides.json` 加一行 `"文件名": "专用发票"` 即生效，批量重跑自动套用。
+
+```json
+{ "某专票.jpg": "专用发票", "某出租票.jpg": "旅客运输票", "某普票.png": "普通发票" }
+```
+
+> 实测边界：MiniCPM-OCR 对专/普几乎一律输出「普通发票」（真实专票也会判错），因此类型必须靠 PDF 文本层或人工标注，不能用模型判定。
+
+**非发票剔除**：批量时按文件名/票号判为行程单等非发票的，`状态=非发票`、不参与核验与查重、不进入导出台账。
+
+## 台账派生列
+
+`export_ledger(..., include_derived=True)`（默认开启）在基础字段后追加 5 列，服务报销归类 / 进项抵扣 / 对账：
+
+| 列 | 规则 |
+|----|------|
+| 发票类型 | 人工标注 / PDF 文本层优先；20 位号补「数电」前缀；其余按票号位数兜底 |
+| 费用类别 | 销方关键词 → 交通 / 餐饮 / 住宿 / 办公服务 / 货物采购 / 其他 |
+| 税率档 | `税额 ÷ 不含税额` 反推，吸附 1/3/5/6/9/10/11/13/16/17%（含历史档）|
+| 抵扣建议 | 专票→可抵扣；旅客运输→可计算抵扣；普票→不可抵扣；未知→需人工确认 |
+| 对账键 | `销方名称|价税合计|开票日期`，用于和报销单 / PO 匹配 |
+
+```python
+export_ledger(invoices, "ledger.csv")                      # 默认带派生列
+export_ledger(invoices, "ledger.csv", include_derived=False)  # 只要原始字段
+```
+
+> 采购对账若要商品级（明细行）匹配，票头字段做不到，需另抽票面明细。
+
 ## 导出台账（可自定义）
 
 ```python
@@ -309,14 +354,17 @@ else:
 .
 ├── server.py           # MCP Server 入口（FastMCP，注册 5 个 tool）
 ├── tools.py            # 工具函数（含批量），纯 Python 不依赖 FastMCP
-├── verify.py           # 10 条确定性台账核验规则
-├── converter.py        # 格式适配层：PDF/WebP/HEIC → PNG
-├── exporter.py         # CSV/XLSX/JSON 导出（列/别名/格式可自定义）
+├── verify.py           # 确定性台账核验规则
+├── converter.py        # 格式适配层：PDF/WebP/HEIC → PNG；魔术字节识别；PDF 文本层判类型；人工标注
+├── exporter.py         # CSV/XLSX/JSON 导出（列/别名/格式可自定义 + 派生列）
 ├── llm_client.py       # LM Studio HTTP 调用封装
-├── postprocess.py      # 免税符号/日期归一化
+├── postprocess.py      # 免税符号/日期/字符串 null 归一化
 ├── config.py           # 模型名/端口/必填字段
 ├── prompts.py          # EXTRACT_PROMPT + DECIDE_PROMPT
-├── tests.py            # 29 条单测（unittest 零依赖）
+├── type_overrides.json # 人工确认的发票类型标注（专/普）
+├── tests.py            # 70 条单测（unittest 零依赖）
+├── requirements.txt    # 依赖清单（fastmcp 锁版本；openpyxl/pypdf 可选）
+├── eval_report_p2.json # 全量评测聚合报告（仅指标，不含任何样本内容）
 ├── batch_ledger.py     # 批量台账 CLI（分片 + 增量落盘 + 断点续跑）
 ├── demo_p2.py          # 闭环演示脚本（extract → ask_missing → verify）
 ├── eval_p2.py          # 全量分组评测脚本
@@ -326,8 +374,9 @@ else:
 └── samples/            # 评测样本（不随仓库分发，见下方说明）
 ```
 
-> **关于 samples/**：出于隐私考虑，真实票据样本（含企业税号/个人信息）不随仓库公开。
-> 运行 `demo_p2.py` 时可直接传入图片路径：`python demo_p2.py /path/to/任意发票.png`；
+> **关于 samples/**：出于隐私考虑，真实票据样本（含企业税号/个人信息）不随仓库公开；
+> 但**聚合评测报告 `eval_report_p2.json` 随仓库提供**（只含分组 P/R/F1 与 tp/fp/fn，无文件名、无票面内容），可对照核验下表指标。
+> 运行 `demo_p2.py` 时可直接传入图片路径：`python demo_p2.py /path/to/任意发票.png`（不传且无 `samples/` 时自动退化为构造字段，只演示决策 + 核验，不跑 OCR）；
 > 运行 `eval_p2.py` 前需自备 `samples/`（样本图 + `ground_truth.json`，格式见脚本注释）。
 
 ## 核心设计纪律
@@ -337,6 +386,9 @@ else:
 - OCR 模型 → 图片理解 → 7 字段 JSON
 - VLM 决策层 → 字段语义判断 → 选工具 + 追问
 - Python 代码 → 格式适配、算术合计、格式校验、兜底补漏、导出交付
+
+> 必填口径为 6 项（`tax_amount` 可选）：免税票票面税额是 `***`，抽取按规则输出 null，
+> 核验只给 warning、不判台账失败——否则合法免税发票会被误报为缺项。
 
 两条 prompt 经过 5 轮迭代，在 36 张标注样本上验证收敛——弱提示对 MiniCPM 不敏感，硬规则 + 后处理归一化才可靠。
 决策层存在「有销方就默认有购方」的系统性漏报，由 `ask_missing` 中的确定性兜底代码补齐（召回 77% → 100%）。

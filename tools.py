@@ -19,7 +19,8 @@ from llm_client import call_ocr, call_decision
 from postprocess import normalize_fields
 from verify import verify_ledger as _verify_ledger, _is_valid_tax_id
 from converter import (
-    is_supported_input, SUPPORTED_IMG_EXT, file_md5, sniff_image_format, pdf_title_type,
+    is_supported_input, SUPPORTED_IMG_EXT, file_md5, sniff_image_format,
+    pdf_title_type, type_override,
 )
 
 # 批量扫描时识别的文件扩展（converter.py 里的 SUPPORTED_IMG_EXT 已经包含图片，
@@ -43,9 +44,13 @@ def extract_fields(image_path: str) -> dict:
 
     normalized = normalize_fields(raw)
 
-    # 发票类型（专/普）：PDF 文本层优先（确定性）；图片/扫描件不采信模型输出，留空待人工确认
-    pdf_type = pdf_title_type(image_path)
-    if pdf_type:
+    # 发票类型（专/普）优先级：人工标注 > PDF 文本层 > 未知（图片/扫描件不采信模型输出）
+    manual_type = type_override(image_path)
+    pdf_type = None if manual_type else pdf_title_type(image_path)
+    if manual_type:
+        normalized["invoice_type"] = manual_type
+        normalized["invoice_type_source"] = "manual"
+    elif pdf_type:
         normalized["invoice_type"] = pdf_type
         normalized["invoice_type_source"] = "pdf-text"
     else:
@@ -104,7 +109,9 @@ def ask_missing(invoices: List[dict] | dict) -> dict:
         if "_error" in decision:
             continue
 
-        missing = set(decision.get("missing_fields") or [])
+        # 只采信必填字段：抽取结果里的 invoice_type 等派生字段为 null 属于正常情况，
+        # 模型却会把它们当缺项报出来，不过滤会误判「完整票据」为缺项。
+        missing = set(decision.get("missing_fields") or []) & set(REQUIRED_FIELDS)
 
         # 确定性兜底：对必填字段跑一遍快速缺失扫描，补 LLM 可能漏报的
         # （LLM 系统性偏差：有 seller 就默认有 buyer，导致 buyer_name 缺失漏报）
@@ -115,13 +122,16 @@ def ask_missing(invoices: List[dict] | dict) -> dict:
 
         # 如果有确定性缺失但 LLM 选了 verify，强制改为 ask_missing
         action = decision.get("action")
-        question = decision.get("question")
         if missing and action == "verify":
             # LLM 没发现缺项，用确定性补回来的，自动生成追问
             missing_list = sorted(missing)
             decision["action"] = "ask_missing"
             decision["missing_fields"] = missing_list
             decision["question"] = f"这张票缺少 {', '.join(missing_list)}，请补充"
+        elif not missing and action != "verify":
+            # 模型报的缺项全在必填字段之外 → 字段其实齐全，纠正为 verify
+            decision["action"] = "verify"
+            decision["question"] = None
 
         missing = sorted(missing)
         decision["missing_fields"] = missing

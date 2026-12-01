@@ -1,0 +1,7 @@
+# 必装：MCP Server 框架（本作品在 4.2.6 上验证，锁版本避免 API 漂移）
+fastmcp==4.2.6
+
+# 可选依赖（不装也能跑，对应功能自动降级）
+# openpyxl>=3.1     # 导出 XLSX；未装自动降级 CSV
+# pypdf>=5.0        # 从 PDF 文本层确定性判定发票类型；未装则类型归为 unknown
+# Pillow>=10.0      # WebP / HEIC / BMP / TIFF 转 PNG 的兜底转换

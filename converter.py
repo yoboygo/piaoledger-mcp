@@ -8,6 +8,7 @@ PDF → PNG / WebP → PNG / 其他 → PNG 自动转换。
 """
 
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -385,3 +386,51 @@ def pdf_title_type(path: str) -> str | None:
     except Exception:
         return None
     return _title_to_type(text)
+
+
+# ────────────── 人工确认的发票类型标注 ──────────────
+_OVERRIDES_CACHE = None
+
+
+def _overrides_path() -> str:
+    """标注文件路径：优先 PIAOLEDGER_TYPE_OVERRIDES，否则包内 type_overrides.json。"""
+    p = os.environ.get("PIAOLEDGER_TYPE_OVERRIDES")
+    if p:
+        return p
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "type_overrides.json")
+
+
+def load_type_overrides() -> dict:
+    """
+    读取人工确认的「文件名 → 发票类型」标注（懒加载 + 缓存）。
+
+    支持两种格式：
+      1. 扁平字典 {"a.jpg": "专用发票", ...}
+      2. {"samples": [{"file": "a.jpg", "invoice_type": "专用发票"}, ...]}
+    """
+    global _OVERRIDES_CACHE
+    if _OVERRIDES_CACHE is not None:
+        return _OVERRIDES_CACHE
+    data = {}
+    path = _overrides_path()
+    try:
+        if os.path.exists(path):
+            raw = json.load(open(path, encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("samples"), list):
+                for s in raw["samples"]:
+                    fn, t = s.get("file"), s.get("invoice_type")
+                    if fn and t:
+                        data[os.path.basename(fn)] = t
+            elif isinstance(raw, dict):
+                for k, v in raw.items():
+                    if not str(k).startswith("_") and isinstance(v, str):
+                        data[os.path.basename(k)] = v
+    except Exception:
+        data = {}
+    _OVERRIDES_CACHE = data
+    return data
+
+
+def type_override(path: str) -> str | None:
+    """按文件名取人工确认的发票类型，没有则 None。"""
+    return load_type_overrides().get(os.path.basename(str(path)))

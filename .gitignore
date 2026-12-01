@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 .DS_Store
+samples/          # 真实票据样本含企业税号/个人信息，禁止入库

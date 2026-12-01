@@ -139,15 +139,14 @@ def _check_single(fields: dict) -> List[dict]:
             "detail": f"tax_amount={tax}",
         })
 
-    # 6) 税额 + 不含税 = 价税合计（若三者都有）
-    if total is not None and tax is not None and tax >= 0:
-        expected_net = total - tax
-        if expected_net >= 0:
-            checks.append({
-                "rule": "tax_plus_net_equals_total",
-                "pass": True,
-                "detail": f"价税合计 {total} = 不含税 {expected_net:.2f} + 税额 {tax}",
-            })
+    # 6) 票面自洽：税额不得超过价税合计
+    # 注：不含税额是 total-tax 反算出来的，不能拿它反过来验算 total，那样恒为真。
+    if total is not None and tax is not None:
+        checks.append({
+            "rule": "tax_not_exceed_total",
+            "pass": tax <= total + 0.01,
+            "detail": f"税额 {tax} / 价税合计 {total}",
+        })
 
     # 7) 税号格式（有值时）
     for f in ("seller_tax_id",):
@@ -206,17 +205,14 @@ def verify_ledger(invoices: List[dict] | dict) -> dict:
         if inv_pass:
             n_pass += 1
 
-        # 收集缺项
-        for c in checks:
-            if c["rule"] == "required_fields_complete" and not c["pass"]:
-                # detail 形如 "缺失字段: ['buyer_name', 'tax_amount']"
-                # 简单解析：取方括号内容
-                missing_part = c["detail"].replace("缺失字段: ", "")
-                try:
-                    missing = eval(missing_part)  # safe: 仅解析自己输出的 list literal
-                    all_missing.extend(missing)
-                except Exception:
-                    pass
+        # 收集缺项（直接按字段判定，不解析 detail 字符串）
+        all_missing.extend(f for f in REQUIRED_FIELDS if _is_blank(inv.get(f)))
+
+        # 税额为可选项：免税票票面为 ***，抽取按规则输出 null 属正常
+        if _is_blank(inv.get("tax_amount")) and not _is_blank(inv.get("total_amount")):
+            all_warnings.append(
+                f"第 {i + 1} 张：税额为空（免税票属正常，也可能是未识别），建议人工确认"
+            )
 
         # 收集发票号码用于查重
         inv_no = inv.get("invoice_number") if isinstance(inv, dict) else None

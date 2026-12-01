@@ -3,22 +3,40 @@
 票小账 PiaoLedger —— 单测套件
 ==============================
 纯标准库 unittest，零依赖（不装 pytest 也能跑）。
-聚焦 verify.py（10 条确定性规则）、postprocess.py（归一化）、tools.py（mock LLM）。
+聚焦 verify.py（确定性规则）、postprocess.py（归一化）、tools.py（mock LLM + 批量去重/落盘）、
+exporter.py（导出格式）、server.py（MCP 注册层）。
 运行: python tests.py
 """
 
 import sys
 import os
+import csv
+import json
 import unittest
 from unittest.mock import patch, MagicMock
+
+try:
+    import openpyxl  # noqa: F401
+    _HAS_OPENPYXL = True
+except ImportError:
+    _HAS_OPENPYXL = False
+
+try:
+    import fastmcp  # noqa: F401
+    _HAS_FASTMCP = True
+except ImportError:
+    _HAS_FASTMCP = False
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from verify import verify_ledger, _is_valid_tax_id, _is_valid_date, _safe_float
 from postprocess import normalize_fields, _normalize_date
-from tools import ask_missing, classify_document
+from tools import (
+    ask_missing, classify_document,
+    _scan_invoice_files, _ledger_done_paths, _append_ledger_row, LEDGER_COLUMNS,
+)
 from exporter import derive_columns, export_ledger, DERIVED_ORDER, DERIVED_ALIASES
-from converter import _title_to_type, pdf_title_type
+from converter import _title_to_type, pdf_title_type, load_type_overrides, type_override
 
 
 # ────────────── postprocess ──────────────
@@ -210,7 +228,8 @@ class TestAskMissing(unittest.TestCase):
             result = ask_missing(broken)
         decision = result["per_invoice"][0]["decision"]
         self.assertIn("buyer_name", decision["missing_fields"])  # 兜底补回来了
-        self.assertIn("tax_amount", decision["missing_fields"])
+        # 税额为可选项（免税票可为空），不应被算作缺项
+        self.assertNotIn("tax_amount", decision["missing_fields"])
 
     def test_complete_invoice_stays_verify(self):
         complete = {
@@ -247,15 +266,17 @@ class TestSentinelNormalization(unittest.TestCase):
 
 
 class TestVerifyNullString(unittest.TestCase):
-    def test_null_string_tax_counts_missing(self):
+    def test_null_string_tax_warns_not_fails(self):
+        """字符串 "null" 的税额：不算已填（避免误判通过），但也不判失败——免税票合法为空。"""
         inv = {
             "invoice_number": "12345678", "issue_date": "2023-01-01",
             "total_amount": "100.00", "tax_amount": "null",
             "seller_name": "X", "seller_tax_id": "91110000MA0000000A", "buyer_name": "Y",
         }
         r = verify_ledger(inv)
-        self.assertFalse(r["pass"])
-        self.assertIn("tax_amount", r["missing_fields"])
+        self.assertNotIn("tax_amount", r["missing_fields"])
+        self.assertTrue(r["pass"])
+        self.assertTrue(any("税额为空" in w for w in r["warnings"]))
 
 
 # ────────────── 文档类型分类 ──────────────
@@ -338,6 +359,48 @@ class TestDerivedColumns(unittest.TestCase):
         self.assertEqual(len(r["rows"][0]), len(r["headers"]))
 
 
+# ────────────── 人工标注覆盖（type_overrides）──────────────
+class TestTypeOverride(unittest.TestCase):
+    def setUp(self):
+        import json
+        import os
+        import tempfile
+        import converter
+        self.tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        json.dump({"a.jpg": "专用发票", "b.png": "旅客运输票"}, self.tmp, ensure_ascii=False)
+        self.tmp.close()
+        os.environ["PIAOLEDGER_TYPE_OVERRIDES"] = self.tmp.name
+        converter._OVERRIDES_CACHE = None
+
+    def tearDown(self):
+        import os
+        import converter
+        os.environ.pop("PIAOLEDGER_TYPE_OVERRIDES", None)
+        converter._OVERRIDES_CACHE = None
+        os.unlink(self.tmp.name)
+
+    def test_flat_dict(self):
+        self.assertEqual(type_override("/x/y/a.jpg"), "专用发票")
+        self.assertEqual(type_override("b.png"), "旅客运输票")
+        self.assertIsNone(type_override("c.jpg"))
+
+    def test_samples_format(self):
+        import json
+        import os
+        import tempfile
+        import converter
+        f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        json.dump({"_meta": {}, "samples": [{"file": "z.jpg", "invoice_type": "普通发票"}]},
+                  f, ensure_ascii=False)
+        f.close()
+        os.environ["PIAOLEDGER_TYPE_OVERRIDES"] = f.name
+        converter._OVERRIDES_CACHE = None
+        try:
+            self.assertEqual(type_override("z.jpg"), "普通发票")
+        finally:
+            os.unlink(f.name)
+
+
 # ────────────── PDF 文本层判定发票类型 ──────────────
 class TestPdfTitleType(unittest.TestCase):
     def test_digital_special(self):
@@ -361,6 +424,184 @@ class TestPdfTitleType(unittest.TestCase):
 
     def test_non_pdf_returns_none(self):
         self.assertIsNone(pdf_title_type("/tmp/not_a.pdf.png"))
+
+
+# ────────────── 决策层：非必填字段不得算缺项（回归）──────────────
+class TestAskMissingRequiredOnly(unittest.TestCase):
+    COMPLETE = {
+        "invoice_number": "92304430", "issue_date": "2023-03-13",
+        "total_amount": "41.50", "tax_amount": "0.41",
+        "seller_name": "北京永恒之家餐饮管理有限公司",
+        "seller_tax_id": "92110105L79091613B",
+        "buyer_name": "北京恒天智信科技有限公司",
+        # 派生字段为 null 属正常，不能被当成缺项
+        "invoice_type": None, "invoice_type_source": "unknown",
+    }
+
+    def test_non_required_missing_corrected_to_verify(self):
+        fake = {
+            "missing_fields": ["invoice_type", "invoice_type_source"],
+            "action": "ask_missing", "question": "缺 invoice_type，请补充",
+        }
+        with patch("tools.call_decision", return_value=fake):
+            d = ask_missing(self.COMPLETE)["per_invoice"][0]["decision"]
+        self.assertEqual(d["action"], "verify")
+        self.assertEqual(d["missing_fields"], [])
+        self.assertIsNone(d["question"])
+
+    def test_required_missing_still_asks(self):
+        fake = {"missing_fields": [], "action": "verify", "question": None}
+        broken = dict(self.COMPLETE, buyer_name=None)
+        with patch("tools.call_decision", return_value=fake):
+            d = ask_missing(broken)["per_invoice"][0]["decision"]
+        self.assertEqual(d["action"], "ask_missing")
+        self.assertEqual(d["missing_fields"], ["buyer_name"])
+        self.assertIn("buyer_name", d["question"])
+
+
+# ────────────── 核验：税额不得超过价税合计 ──────────────
+class TestVerifyTaxConsistency(unittest.TestCase):
+    def test_tax_exceed_total_fails(self):
+        r = verify_ledger({
+            "invoice_number": "12345678", "issue_date": "2023-03-13",
+            "total_amount": "10.00", "tax_amount": "20.00",
+            "seller_name": "某公司", "seller_tax_id": "92110105L79091613B",
+            "buyer_name": "某公司",
+        })
+        checks = [c for g in r["checks"] for c in g["checks"]]
+        rule = [c for c in checks if c["rule"] == "tax_not_exceed_total"]
+        self.assertTrue(rule, "应存在 tax_not_exceed_total 规则")
+        self.assertFalse(rule[0]["pass"])
+
+    def test_total_missing_fields_reported_without_eval(self):
+        r = verify_ledger({"invoice_number": "12345678"})
+        self.assertIn("buyer_name", r["missing_fields"])
+        self.assertIn("total_amount", r["missing_fields"])
+
+
+# ────────────── 批量扫描：三级去重 ──────────────
+class TestBatchScan(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        import shutil
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def _write(self, name, data):
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def test_skip_derived_png(self):
+        self._write("a.pdf", b"%PDF-1.4 fake")
+        self._write("a.pdf.png", b"\x89PNG\r\n\x1a\n")
+        files, stats = _scan_invoice_files(self.tmp, recursive=True)
+        self.assertEqual([os.path.basename(p) for p in files], ["a.pdf"])
+        self.assertEqual(stats["skipped_derived"], 1)
+
+    def test_same_stem_keeps_real_png(self):
+        self._write("b.jpg", b"\xff\xd8\xff\xe0fake")
+        self._write("b.webp.png", b"\x89PNG\r\n\x1a\n")
+        files, stats = _scan_invoice_files(self.tmp, recursive=True)
+        self.assertEqual([os.path.basename(p) for p in files], ["b.webp.png"])
+        self.assertEqual(stats["skipped_duplicate"], 1)
+
+    def test_md5_dedupe(self):
+        self._write("c1.png", b"\x89PNGsame-content")
+        self._write("c2.png", b"\x89PNGsame-content")
+        files, stats = _scan_invoice_files(self.tmp, recursive=True)
+        self.assertEqual(len(files), 1)
+        self.assertEqual(stats["skipped_duplicate"], 1)
+
+    def test_non_recursive_ignores_subdir(self):
+        sub = os.path.join(self.tmp, "sub")
+        os.makedirs(sub)
+        self._write("d.png", b"\x89PNGd")
+        with open(os.path.join(sub, "e.png"), "wb") as f:
+            f.write(b"\x89PNGe")
+        files, _ = _scan_invoice_files(self.tmp, recursive=False)
+        self.assertEqual([os.path.basename(p) for p in files], ["d.png"])
+
+
+# ────────────── 增量落盘 / 续跑 ──────────────
+class TestLedgerSink(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        import shutil
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_append_then_resume(self):
+        path = os.path.join(self.tmp, "ledger.csv")
+        self.assertEqual(_ledger_done_paths(path), set())
+        _append_ledger_row(path, ["/tmp/a.png"] + [""] * 7 + ["成功", ""])
+        _append_ledger_row(path, ["/tmp/b.png"] + [""] * 7 + ["失败", "HTTP 400"])
+        self.assertEqual(_ledger_done_paths(path), {"/tmp/a.png", "/tmp/b.png"})
+        # 表头只写一次
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(rows[0], LEDGER_COLUMNS)
+        self.assertEqual(len(rows), 3)
+
+
+# ────────────── 导出格式 ──────────────
+class TestExportFormats(unittest.TestCase):
+    INV = {"invoice_number": "92304430", "issue_date": "2023-03-13",
+           "total_amount": "41.50", "tax_amount": "0.41",
+           "seller_name": "北京永恒之家餐饮管理有限公司",
+           "seller_tax_id": "92110105L79091613B",
+           "buyer_name": "北京恒天智信科技有限公司"}
+
+    def setUp(self):
+        import tempfile
+        import shutil
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_csv_roundtrip(self):
+        out = os.path.join(self.tmp, "ledger.csv")
+        r = export_ledger([self.INV], out)
+        self.assertEqual(r["format"], "csv")
+        with open(out, encoding="utf-8-sig", newline="") as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(rows[0], r["headers"])
+        self.assertEqual(len(rows), 2)
+
+    def test_json_roundtrip_keeps_verify_columns(self):
+        out = os.path.join(self.tmp, "ledger.json")
+        export_ledger([self.INV], out)
+        with open(out, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertEqual(len(data), 1)
+        self.assertIn("_verify_status", data[0])
+
+    def test_custom_fields_and_alias(self):
+        r = export_ledger([self.INV], output_path=None,
+                          fields=["invoice_number"], field_aliases={"invoice_number": "Inv#"})
+        self.assertEqual(r["headers"][0], "Inv#")
+        self.assertEqual(r["rows"][0][0], "92304430")
+
+    @unittest.skipUnless(_HAS_OPENPYXL, "openpyxl 未安装，跳过 XLSX 导出")
+    def test_xlsx_roundtrip(self):
+        out = os.path.join(self.tmp, "ledger.xlsx")
+        r = export_ledger([self.INV], out)
+        self.assertEqual(r["format"], "xlsx")
+        self.assertTrue(os.path.exists(out))
+
+
+# ────────────── MCP Server 注册层 ──────────────
+class TestMcpServer(unittest.TestCase):
+    @unittest.skipUnless(_HAS_FASTMCP, "fastmcp 未安装，跳过 MCP 层校验")
+    def test_registers_five_tools(self):
+        import asyncio
+        import server
+        tools = asyncio.run(server.mcp.list_tools())
+        self.assertEqual(
+            {t.name for t in tools},
+            {"extract_fields", "verify_ledger", "ask_missing",
+             "batch_extract_folder", "batch_folder_to_ledger"},
+        )
 
 
 if __name__ == "__main__":

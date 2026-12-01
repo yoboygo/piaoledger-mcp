@@ -115,6 +115,13 @@ def score_group(preds: dict, gt: dict, names: list) -> dict:
 
 
 def main():
+    if not GT_FILE.exists():
+        print(f"缺少标注文件：{GT_FILE}")
+        print("评测样本不随仓库分发（含企业税号/个人信息）。请自备 samples/ 目录：")
+        print("  samples/            # 样本图（png / jpg / pdf 等）")
+        print("  samples/ground_truth.json   # {文件名: {字段: 真值}}")
+        print("聚合指标已随仓库提供（eval_report_p2.json），不重跑也能核对结论。")
+        return
     gt = json.load(open(GT_FILE, encoding="utf-8"))
 
     # 1) 全量跑 extract_fields

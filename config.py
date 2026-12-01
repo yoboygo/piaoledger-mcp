@@ -23,11 +23,12 @@ TIMEOUT = int(os.getenv("PIAOLEDGER_TIMEOUT", "120"))  # 单张推理超时（�
 # === 票据字段 ===
 # 五层架构：模型负责理解与抽取，代码负责判定与算术。
 # 必填字段用于决策层判断缺项、verify_ledger 判断齐全度。
+# 注意：tax_amount 不列为必填——免税票票面税额是 ***，模型按规则输出 null 属正常；
+# 缺税额时 verify_ledger 给 warning 提示人工确认，而不是判台账不通过。
 REQUIRED_FIELDS = [
     "invoice_number",   # 发票号码
     "issue_date",       # 开票日期
     "total_amount",     # 价税合计
-    "tax_amount",       # 税额（免税票可 null）
     "seller_name",      # 销方名称
     "seller_tax_id",    # 销方税号
     "buyer_name",       # 购方名称

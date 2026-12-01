@@ -1,7 +1,7 @@
 """
 票小账 MCP Server — Server 入口
 ================================
-piaoledger-mcp：本地票据视觉工具集，暴露三个 MCP tool。
+piaoledger-mcp：本地票据视觉工具集，暴露五个 MCP tool。
 
 启动方式：
   # 开发调试（stdio transport，MCP 客户端可直接接）
@@ -17,6 +17,7 @@ piaoledger-mcp：本地票据视觉工具集，暴露三个 MCP tool。
   └──────────────┘   └──────────────┘   └──────────────┘
        MiniCPM-OCR       Python 代码         MiniCPM-V 1B
        1.0 q8_0                               4.7 q8_0
+  批量封装：batch_extract_folder / batch_folder_to_ledger（内部复用上面三者）
   模型负责理解与抽取，代码负责判定与算术。
 """
 
@@ -40,15 +41,18 @@ mcp = FastMCP(
 
 核心能力：
 1. extract_fields —— 从票据图片/PDF 中抽取 7 个关键字段（发票号码、开票日期、价税合计、税额、销方/购方 名称+税号）
-2. verify_ledger —— 对已抽取字段做确定性台账核验（必填齐全、日期/税号格式、合计算术、台账查重）
+2. verify_ledger —— 对已抽取字段做确定性台账核验（必填齐全、日期/税号格式、税额与合计自洽、台账查重）
 3. ask_missing —— 判断是否有缺项，决定下一步是 verify 还是追问用户补填
+4. batch_extract_folder —— 扫描文件夹批量抽取，支持分片 / 去重 / 增量落盘
+5. batch_folder_to_ledger —— 文件夹 → 抽取 → 核验 → 导出台账（一行闭环）
 
-建议调用链：extract_fields → 检查 verify_ledger 结果 → 若有缺项则 ask_missing 生成追问。
+建议调用链：extract_fields → 检查 verify_ledger 结果 → 若有缺项则 ask_missing 生成追问；
+整目录交付直接用 batch_folder_to_ledger。
 
 依赖：LM Studio 本地推理服务（http://localhost:1234），需提前加载两个模型：
   - minicpm-ocr-1_0@q8_0（抽取层）
   - minicpm-v-4_7-1b@q8_0（决策层）""",
-    version="0.1.0",
+    version="0.2.0",
 )
 
 

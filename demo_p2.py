@@ -6,7 +6,7 @@
 
 两个场景:
   1) 正常完整电子发票（全链路 PASS，verify_ledger 全绿）
-  2) 故意缺项的票据（决策层识别 buyer_name + tax_amount 缺失，生成追问）
+  2) 故意缺项的票据（决策层识别 buyer_name 缺失，生成追问）
 
 用法:
   python demo_p2.py [path/to/invoice.png]
@@ -51,16 +51,20 @@ def print_fields(fields: dict):
         print(f"    {k:<16} {BOLD}{v if v is not None else RED+'null'}{RESET}")
 
 
-def run_demo(image_path: str, label: str):
+def run_demo(image_path: str | None, label: str, fields: dict | None = None) -> bool:
     print_header(f"场景：{label}")
-    print(f"输入图片：{image_path}")
 
     # ── Step 1: extract_fields ──
-    print_step(1, "extract_fields —— 从图片抽取 7 个字段")
-    fields = extract_fields(image_path)
-    if "_error" in fields:
-        print(f"  {RED}抽取失败：{fields['_error']}{RESET}")
-        return False
+    if fields is None:
+        print(f"输入图片：{image_path}")
+        print_step(1, "extract_fields —— 从图片抽取 7 个字段")
+        fields = extract_fields(image_path)
+        if "_error" in fields:
+            print(f"  {RED}抽取失败：{fields['_error']}{RESET}")
+            return False
+    else:
+        print("输入：构造的完整字段（未找到样本图片，本场景跳过 OCR 抽取）")
+        print_step(1, "extract_fields —— 跳过（用构造字段替代 OCR 输出）")
 
     print_fields(fields)
 
@@ -83,7 +87,8 @@ def run_demo(image_path: str, label: str):
     ledger = verify_ledger(fields)
 
     if ledger["pass"]:
-        print(f"  {GREEN}✅ 台账核验通过{RESET}  10 条硬规则全绿")
+        n_rules = sum(len(g["checks"]) for g in ledger["checks"])
+        print(f"  {GREEN}✅ 台账核验通过{RESET}  {n_rules} 条硬规则全绿")
     else:
         print(f"  {RED}❌ 台账核验未通过{RESET}")
 
@@ -102,20 +107,19 @@ def run_demo(image_path: str, label: str):
     return ledger["pass"]
 
 
-def main():
-    samples_dir = _script_dir / "samples"
+CONSTRUCTED_COMPLETE = {
+    "invoice_number": "92304430",
+    "issue_date": "2023-03-13",
+    "total_amount": "41.50",
+    "tax_amount": "0.41",
+    "seller_name": "北京永恒之家餐饮管理有限公司",
+    "seller_tax_id": "92110105L79091613B",
+    "buyer_name": "北京恒天智信科技有限公司",
+}
 
-    print(BOLD + "票小账 P2 闭环演示 (piaoledger-demo)" + RESET)
-    print("=" * 68)
-    print("工具链: extract_fields → ask_missing → verify_ledger")
-    print("核心纪律: 模型负责理解与抽取，代码负责判定与算术")
 
-    # 场景 1: 正常电子发票
-    default_img = samples_dir / "餐饮_41.50元_2023.03.13_北京永恒之家餐饮管理有限公司_011002300111_92304430.pdf.png"
-    img = sys.argv[1] if len(sys.argv) > 1 else str(default_img)
-    run_demo(img, "正常完整电子发票 —— 全链路 PASS")
-
-    # 场景 2: 故意缺项（模拟真实业务场景：用户只拍了发票的一半）
+def run_bonus() -> bool:
+    """场景 2: 故意缺项（模拟用户只拍到发票一半），验证追问链路。"""
     print_header("场景 BONUS：缺项追问演示")
     print("（手动构造缺项票据，验证决策层能否识别并生成追问）")
 
@@ -123,13 +127,13 @@ def main():
         "invoice_number": "71987364",
         "issue_date": "2023-02-10",
         "total_amount": "179.00",
-        "tax_amount": None,          # 缺税额
+        "tax_amount": None,          # 税额为空（免税票属正常，不阻断核验）
         "seller_name": "川成元（北京）餐饮管理有限公司",
         "seller_tax_id": "91110228MA01A5RLXY",
         # buyer_name 完全缺失
     }
 
-    print_step("Bonus-1", "ask_missing —— 检测到 buyer_name + tax_amount 缺失")
+    print_step("Bonus-1", "ask_missing —— 检测到 buyer_name 缺失")
     missing = ask_missing(broken)
     decision = missing["per_invoice"][0]["decision"]
     print(f"  missing_fields = {RED}{decision['missing_fields']}{RESET}")
@@ -144,11 +148,40 @@ def main():
             if not c["pass"]:
                 print(f"  {RED}✗{RESET} {c['rule']}: {c['detail']}")
 
-    # 总结
+    return decision["action"] == "ask_missing" and not ledger["pass"]
+
+
+def main():
+    samples_dir = _script_dir / "samples"
+
+    print(BOLD + "票小账 P2 闭环演示 (piaoledger-demo)" + RESET)
+    print("=" * 68)
+    print("工具链: extract_fields → ask_missing → verify_ledger")
+    print("核心纪律: 模型负责理解与抽取，代码负责判定与算术")
+
+    # 场景 1: 正常电子发票（样本不随仓库分发，找不到就退化为构造字段）
+    default_img = samples_dir / "餐饮_41.50元_2023.03.13_北京永恒之家餐饮管理有限公司_011002300111_92304430.pdf.png"
+    img = sys.argv[1] if len(sys.argv) > 1 else str(default_img)
+    if os.path.exists(img):
+        ok_a = run_demo(img, "正常完整电子发票 —— 全链路 PASS")
+    else:
+        print_header("场景：正常完整电子发票 —— 全链路 PASS")
+        print(f"  {YELLOW}未找到样本图片：{img}{RESET}")
+        print(f"  传入任意票据路径可跑含 OCR 的完整链路：{BOLD}python demo_p2.py /path/to/发票.png{RESET}")
+        print("  本次改用构造的完整字段演示「决策 → 核验」：")
+        ok_a = run_demo(None, "构造完整票据 —— 决策 + 核验（不含 OCR）", fields=CONSTRUCTED_COMPLETE)
+
+    ok_b = run_bonus()
+
+    # 总结（按实测结果给出，不预设通过）
     print("\n" + "=" * 68)
-    print(BOLD + "Demo 总结：两条链都跑通了" + RESET)
-    print(f"  {GREEN}完整票据 → extract → ask_missing(verify) → verify_ledger ✅{RESET}")
-    print(f"  {YELLOW}缺项票据 → extract → ask_missing(ask)  → 追问用户补填 ✅{RESET}")
+    print(BOLD + ("Demo 总结：两条链都跑通" if ok_a and ok_b else "Demo 总结：有场景未通过") + RESET)
+    for ok, line in (
+        (ok_a, "完整票据 → extract → ask_missing(verify) → verify_ledger"),
+        (ok_b, "缺项票据 → extract → ask_missing(ask)  → 追问用户补填"),
+    ):
+        mark = f"{GREEN}✅{RESET}" if ok else f"{RED}❌{RESET}"
+        print(f"  {mark} {line}")
     print("=" * 68)
 
 
