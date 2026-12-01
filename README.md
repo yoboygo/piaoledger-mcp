@@ -116,11 +116,18 @@ python tests.py
 # Ran 71 tests — OK（覆盖核验/批量去重/增量落盘/导出/MCP 注册层）
 ```
 
-### 6. 跑全量评测
+### 6. 跑评测
 
 ```bash
+# A. 全量算分（需要 samples/ground_truth.json）
 python eval_p2.py
 # 对 samples/ 下所有样本跑 extract_fields → 对比 ground_truth → 分组 F1
+
+# B. 免标注直跑：任意图片 / PDF（文件或目录），不算分
+python eval_p2.py --input /path/to/发票.pdf
+python eval_p2.py -i /path/to/票据目录 -o 结果.json   # 目录自动扫描 + 三级去重
+python eval_p2.py -i /path/to/票据目录 --flat        # 只看第一层，不递归
+# 若文件名能对上 samples/ground_truth.json，会顺带输出这部分样本的 micro-F1
 ```
 
 ## 批量处理
@@ -394,7 +401,8 @@ else:
 > **关于 samples/**：出于隐私考虑，真实票据样本（含企业税号/个人信息）不随仓库公开；
 > 但**聚合评测报告 `eval_report_p2.json` 随仓库提供**（只含分组 P/R/F1 与 tp/fp/fn，无文件名、无票面内容），可对照核验下表指标。
 > 运行 `demo_p2.py` 时可直接传入图片路径：`python demo_p2.py /path/to/任意发票.png`（不传且无 `samples/` 时自动退化为构造字段，只演示决策 + 核验，不跑 OCR）；
-> 运行 `eval_p2.py` 前需自备 `samples/`（样本图 + `ground_truth.json`，格式见脚本注释）。
+> 运行 `eval_p2.py` 前需自备 `samples/`（样本图 + `ground_truth.json`，格式见脚本注释）；
+> 只想拿自己的票试抽取，可用 `python eval_p2.py --input 文件或目录` 免标注直跑。
 
 ## 核心设计纪律
 

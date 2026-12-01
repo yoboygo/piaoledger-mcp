@@ -2,16 +2,21 @@
 """
 票小账 P2 —— 分票种评测脚本
 ============================
-全量样本跑 extract_fields，对比 ground_truth.json 算分票种 F1。
+两种用法：
 
-用法:
-  python eval_p2.py
+1) 全量评测（需要标注）：python eval_p2.py
+   跑 samples/ 里的全部样本，对比 ground_truth.json 算分票种 F1。
+
+2) 免标注直跑（任意图片/PDF）：python eval_p2.py --input <文件或目录> [--out 结果.json]
+   不要求 ground_truth.json，直接抽取并打印字段；目录会自动扫描 + 三级去重。
+   若文件名正好能对上 samples/ground_truth.json，会顺带给出这部分样本的 F1。
 
 输出:
-  - 终端打印分组报告（电子票 PDF / 出租车机打票 / 纸质扫描专票 / 全量）
-  - eval_report.json：完整分组明细（per-field P/R/F1 + micro-F1 + tp/fp/fn）
+  - 终端打印分组报告 / 逐文件抽取结果
+  - samples/eval_report_p2.json：完整分组明细（per-field P/R/F1 + micro-F1 + tp/fp/fn）
 """
 
+import argparse
 import json
 import os
 import re
@@ -22,9 +27,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 _script_dir = Path(__file__).resolve().parent
+_ORIG_CWD = Path.cwd()          # 用户传相对路径时按调用时的目录解析
 os.chdir(str(_script_dir))
 
-from tools import extract_fields  # noqa: E402
+from tools import extract_fields, _scan_invoice_files  # noqa: E402
 
 
 # ────────────── 配置 ──────────────
@@ -114,13 +120,91 @@ def score_group(preds: dict, gt: dict, names: list) -> dict:
     }
 
 
+# ────────────── 免标注直跑（任意图片 / PDF）──────────────
+def run_input_mode(target: str, out_path: str | None, recursive: bool = True) -> int:
+    """对任意文件/目录直跑抽取，不要求标注；能对上同名标注时顺带给 F1。"""
+    path = Path(target).expanduser()
+    if not path.is_absolute():
+        path = (_ORIG_CWD / path).resolve()
+
+    if not path.exists():
+        print(f"路径不存在：{path}")
+        return 2
+
+    if path.is_file():
+        files, stats = [str(path)], {"scanned_files": 1}
+    else:
+        files, stats = _scan_invoice_files(str(path), recursive)
+
+    if not files:
+        print(f"目录里没有可处理的票据文件（支持 pdf / png / jpg / jpeg / webp / bmp / tiff）：{path}")
+        return 2
+
+    skipped = f"（跳过衍生图 {stats.get('skipped_derived', 0)}、重复 {stats.get('skipped_duplicate', 0)}）"
+    print(f"共 {len(files)} 个文件待抽取{skipped if 'skipped_duplicate' in stats else ''}\n")
+
+    preds, failures = {}, []
+    for i, f in enumerate(files, 1):
+        name = os.path.basename(f)
+        print(f"  [{i}/{len(files)}] {name}", flush=True)
+        result = extract_fields(f)
+        if "_error" in result:
+            failures.append({"file": name, "path": f, "error": result["_error"]})
+            print(f"      ❌ {result['_error']}")
+            continue
+        preds[name] = result
+        cols = " | ".join(
+            f"{k}={result.get(k)}"
+            for k in ("invoice_number", "issue_date", "total_amount", "tax_amount", "seller_name")
+        )
+        print(f"      {cols}")
+
+    print(f"\n完成：成功 {len(preds)}，失败 {len(failures)}")
+
+    # 有同名标注才顺带算分，否则明确说明不评分
+    if GT_FILE.exists():
+        with open(GT_FILE, encoding="utf-8") as f:
+            gt = json.load(f)
+        common = sorted(n for n in preds if n in gt)
+        if common:
+            r = score_group(preds, gt, common)
+            print(f"匹配到 {len(common)} 张已标注样本：micro-F1 = {r['micro_f1']:.1%}"
+                  f"（P={r['micro_precision']:.1%}, R={r['micro_recall']:.1%}）")
+        else:
+            print("文件名对不上 samples/ground_truth.json，跳过 F1 评分。")
+    else:
+        print("未提供 samples/ground_truth.json，跳过 F1 评分（只输出抽取结果）。")
+
+    if out_path:
+        out = Path(out_path).expanduser()
+        if not out.is_absolute():
+            out = _ORIG_CWD / out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump({"stats": stats, "predictions": preds, "failures": failures},
+                      f, ensure_ascii=False, indent=2)
+        print(f"结果已写入 → {out}")
+
+    return 0 if preds else 1
+
+
 def main():
+    parser = argparse.ArgumentParser(description="票小账评测：全量算分 或 免标注直跑")
+    parser.add_argument("-i", "--input", help="任意图片/PDF 的文件或目录（免标注直跑，不算分）")
+    parser.add_argument("-o", "--out", help="配合 --input：把抽取结果写入该 JSON 路径")
+    parser.add_argument("--flat", action="store_true", help="配合 --input：只扫目录第一层，不递归")
+    args = parser.parse_args()
+
+    if args.input:
+        return run_input_mode(args.input, args.out, recursive=not args.flat)
+
     if not GT_FILE.exists():
         print(f"缺少标注文件：{GT_FILE}")
         print("评测样本不随仓库分发（含企业税号/个人信息）。请自备 samples/ 目录：")
         print("  samples/            # 样本图（png / jpg / pdf 等）")
         print("  samples/ground_truth.json   # {文件名: {字段: 真值}}")
         print("聚合指标已随仓库提供（eval_report_p2.json），不重跑也能核对结论。")
+        print("只想用自己的票试试？免标注直跑：python eval_p2.py --input /path/to/票据目录")
         return
     gt = json.load(open(GT_FILE, encoding="utf-8"))
 
@@ -206,4 +290,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
