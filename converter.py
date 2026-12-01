@@ -2,7 +2,7 @@
 票小账 MCP Server — 文件格式适配层
 =====================================
 PDF → PNG / WebP → PNG / 其他 → PNG 自动转换。
-优先调用链：qlmanage(macOS 内置) → pdftoppm(poppler) → sips(macOS) → PIL(fallback)
+优先调用链：qlmanage(macOS 内置) → pypdfium2(纯 pip) → pdftoppm(poppler) → pdf2image → PIL(fallback)
 
 所有函数都是确定性的：给定路径 → 输出 PNG 路径或 None（不可转）。
 """
@@ -224,11 +224,18 @@ def _pdf_to_png(input_path: str, output_dir: str | None, max_pages: int, dpi: in
     if _has("qlmanage"):
         return _pdf_via_qlmanage(input_path, out, stem, max_pages, dpi)
 
-    # 方案 2: poppler pdftoppm（跨平台首选）
+    # 方案 2: pypdfium2（纯 pip 安装，自带 pdfium 二进制，跨平台无系统依赖）
+    try:
+        import pypdfium2  # noqa: F401
+        return _pdf_via_pypdfium2(input_path, out, stem, max_pages, dpi)
+    except ImportError:
+        pass
+
+    # 方案 3: poppler pdftoppm（Linux/Windows/macOS 通用，需装系统包）
     if _has("pdftoppm"):
         return _pdf_via_pdftoppm(input_path, out, stem, max_pages, dpi)
 
-    # 方案 3: pdf2image + poppler（Python 包 + 系统库）
+    # 方案 4: pdf2image + poppler（Python 包 + 系统库）
     try:
         from pdf2image import convert_from_path  # noqa
         return _pdf_via_pdf2image(input_path, out, stem, max_pages, dpi)
@@ -236,6 +243,40 @@ def _pdf_to_png(input_path: str, output_dir: str | None, max_pages: int, dpi: in
         pass
 
     return None
+
+
+def _pdf_via_pypdfium2(input_path, out, stem, max_pages, dpi):
+    """pypdfium2：pip 安装即用，跨平台渲染 PDF（无需 poppler / Xcode）。"""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        return None
+
+    pdf = None
+    paths = []
+    try:
+        os.makedirs(out, exist_ok=True)
+        pdf = pdfium.PdfDocument(input_path)
+        scale = dpi / 72
+        for i in range(min(max_pages, len(pdf))):
+            bitmap = pdf[i].render(scale=scale)
+            pil = bitmap.to_pil()  # 需要 Pillow
+            name = f"{stem}.png" if max_pages == 1 else f"{stem}_{i + 1}.png"
+            path = os.path.join(out, name)
+            pil.save(path, "PNG")
+            paths.append(path)
+    except Exception:
+        return None
+    finally:
+        if pdf is not None:
+            try:
+                pdf.close()
+            except Exception:
+                pass
+
+    if not paths:
+        return None
+    return paths[0] if len(paths) == 1 else paths
 
 
 def _pdf_via_qlmanage(input_path, out, stem, max_pages, dpi):

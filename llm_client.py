@@ -79,7 +79,7 @@ def call_ocr(file_path: str) -> dict:
     # 自动格式适配：PDF → PNG / WebP → PNG / HEIC → PNG
     image_path = convert_to_png(file_path)
     if image_path is None:
-        return {"_error": f"文件格式转换失败: {file_path}（需要 qlmanage / poppler / Pillow 之一）"}
+        return {"_error": f"文件格式转换失败: {file_path}（PDF 需要 qlmanage(macOS) / pypdfium2 / poppler 之一；图片格式需要 Pillow）"}
 
     # 多页 PDF：当前只取第一页，后续可扩展
     if isinstance(image_path, list):

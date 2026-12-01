@@ -27,6 +27,18 @@ try:
 except ImportError:
     _HAS_FASTMCP = False
 
+try:
+    import pypdfium2  # noqa: F401
+    _HAS_PYPDFIUM2 = True
+except ImportError:
+    _HAS_PYPDFIUM2 = False
+
+try:
+    import pypdf  # noqa: F401
+    _HAS_PYPDF = True
+except ImportError:
+    _HAS_PYPDF = False
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from verify import verify_ledger, _is_valid_tax_id, _is_valid_date, _safe_float
@@ -602,6 +614,37 @@ class TestMcpServer(unittest.TestCase):
             {"extract_fields", "verify_ledger", "ask_missing",
              "batch_extract_folder", "batch_folder_to_ledger"},
         )
+
+
+# ────────────── PDF 跨平台渲染 ──────────────
+class TestPdfCrossPlatform(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        import shutil
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    @unittest.skipUnless(_HAS_PYPDFIUM2 and _HAS_PYPDF, "pypdfium2 / pypdf 未安装")
+    def test_render_without_system_pdf_tools(self):
+        """模拟 Linux/Windows：无 qlmanage、无 poppler 时靠 pypdfium2 完成 PDF → PNG。"""
+        import converter
+        from pypdf import PdfWriter
+
+        writer = PdfWriter()
+        writer.add_blank_page(width=200, height=120)
+        pdf = os.path.join(self.tmp, "blank.pdf")
+        writer.write(pdf)
+
+        original = converter._has
+        converter._has = lambda cmd: False
+        try:
+            out = converter.convert_to_png(
+                pdf, output_dir=os.path.join(self.tmp, "out"), use_cache=False
+            )
+        finally:
+            converter._has = original
+
+        self.assertTrue(out and os.path.isfile(out) and os.path.getsize(out) > 0)
 
 
 if __name__ == "__main__":

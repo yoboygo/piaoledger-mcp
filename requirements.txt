@@ -1,7 +1,11 @@
 # 必装：MCP Server 框架（本作品在 4.2.6 上验证，锁版本避免 API 漂移）
 fastmcp==4.2.6
 
+# 推荐装：跨平台 PDF 渲染（纯 pip、自带 pdfium，Linux/Windows 无 macOS qlmanage 时靠它）
+# 不装则非 macOS 机器需要自行安装 poppler（pdftoppm）
+pypdfium2>=4.30
+
 # 可选依赖（不装也能跑，对应功能自动降级）
 # openpyxl>=3.1     # 导出 XLSX；未装自动降级 CSV
 # pypdf>=5.0        # 从 PDF 文本层确定性判定发票类型；未装则类型归为 unknown
-# Pillow>=10.0      # WebP / HEIC / BMP / TIFF 转 PNG 的兜底转换
+# Pillow>=10.0      # 图片转 PNG（webp/heic/bmp/tiff）与 pypdfium2 落盘，建议一并安装

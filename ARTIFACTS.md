@@ -18,7 +18,7 @@
 | 指标 | 阈值 | 实测 | 文件 |
 |------|------|------|------|
 | H0 MCP 协议合规 | 100% | 100% | fastmcp inspect 显示 5 tools；fastmcp list 端到端可调用 |
-| H0 单测覆盖率 | ≥ 95% | 70/70 = 100% | `tests.py` 70 tests 全通过（xlsx 用例在未装 openpyxl 时跳过） |
+| H0 单测覆盖率 | ≥ 95% | 71/71 = 100% | `tests.py` 71 tests 全通过（xlsx 用例在未装 openpyxl 时跳过） |
 | H1 电子票 F1 | ≥ 90% | 99.3% | `eval_report_p2.json` e_invoice.micro_f1 |
 | H1 出租车 F1 | — | 95.7% | 同上 taxi 组 |
 | H2 缺项召回 | ≥ 85% | 100% | 带兜底代码的 ask_missing；`tools.py` 确定性兜底 |

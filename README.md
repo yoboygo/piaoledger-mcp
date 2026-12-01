@@ -28,6 +28,20 @@
 
 > **边界**：多页 PDF 目前只抽第一页（单张票据场景足够），多页合并尚未支持；跨页票据请先按页拆分。
 
+### 跨平台 PDF 转图
+
+PDF 必须先转成 PNG 才能送视觉模型，转换按顺序降级，任一成功即止：
+
+| 顺序 | 方案 | 系统 | 安装方式 |
+|---|---|---|---|
+| 1 | `qlmanage` | macOS | 系统自带，零依赖 |
+| 2 | `pypdfium2` | macOS / Linux / Windows | `pip install pypdfium2`（推荐，自带 pdfium 二进制） |
+| 3 | `pdftoppm` | Linux / Windows / macOS | `apt install poppler-utils` 或 poppler 二进制加入 PATH |
+| 4 | `pdf2image` | 同上 | `pip install pdf2image` + poppler |
+
+全部不可用时 `extract_fields` 返回 `_error: 文件格式转换失败`；png/jpg 输入不经过这一层，不受影响。
+PDF 渲染 dpi=200、只取第一页，结果按文件 md5 缓存到 `~/.cache/piaoledger/converted`（可用 `PIAOLEDGER_CACHE_DIR` 覆盖）。
+
 ## 性能
 
 | 指标 | 实测 |
@@ -40,7 +54,7 @@
 | 单张稳态时延 | **1.05s** |
 | 批量吞吐（62 文件） | 108.6s，约 1.8s/张（含 PDF 转图） |
 | 纯 Python 核验 | 0.08ms / 张 |
-| 单测 | **70/70 通过**（未装 openpyxl 时 xlsx 用例自动跳过） |
+| 单测 | **71/71 通过**（未装 openpyxl 时 xlsx 用例自动跳过） |
 
 > 上述 F1 为 **2026-12-01 本机复跑结果，连续两次完全一致**，明细见 `eval_report_p2.json`（聚合指标，可复核）。
 > 早期报告中的 100% / 100% / 81.3% 已不可复现：样本与 prompt 均未变，差别来自 LM Studio 侧模型状态，落笔以当前可复现数字为准。
@@ -99,7 +113,7 @@ python demo_p2.py /path/to/发票.png
 
 ```bash
 python tests.py
-# Ran 70 tests — OK（覆盖核验/批量去重/增量落盘/导出/MCP 注册层）
+# Ran 71 tests — OK（覆盖核验/批量去重/增量落盘/导出/MCP 注册层）
 ```
 
 ### 6. 跑全量评测
@@ -365,7 +379,7 @@ else:
 ├── config.py           # 模型名/端口/必填字段
 ├── prompts.py          # EXTRACT_PROMPT + DECIDE_PROMPT
 ├── type_overrides.json # 人工确认的发票类型标注（专/普）
-├── tests.py            # 70 条单测（unittest 零依赖）
+├── tests.py            # 71 条单测（unittest 零依赖）
 ├── requirements.txt    # 依赖清单（fastmcp 锁版本；openpyxl/pypdf 可选）
 ├── eval_report_p2.json # 全量评测聚合报告（仅指标，不含任何样本内容）
 ├── batch_ledger.py     # 批量台账 CLI（分片 + 增量落盘 + 断点续跑）
