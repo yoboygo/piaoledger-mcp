@@ -121,8 +121,9 @@ def score_group(preds: dict, gt: dict, names: list) -> dict:
 
 
 # ────────────── 免标注直跑（任意图片 / PDF）──────────────
-def run_input_mode(target: str, out_path: str | None, recursive: bool = True) -> int:
-    """对任意文件/目录直跑抽取，不要求标注；能对上同名标注时顺带给 F1。"""
+def run_input_mode(target: str, out_path: str | None, recursive: bool = True,
+                   gt_path: str | None = None) -> int:
+    """对任意文件/目录直跑抽取，不要求标注；有同名标注时顺带给 F1。"""
     path = Path(target).expanduser()
     if not path.is_absolute():
         path = (_ORIG_CWD / path).resolve()
@@ -162,8 +163,11 @@ def run_input_mode(target: str, out_path: str | None, recursive: bool = True) ->
     print(f"\n完成：成功 {len(preds)}，失败 {len(failures)}")
 
     # 有同名标注才顺带算分，否则明确说明不评分
-    if GT_FILE.exists():
-        with open(GT_FILE, encoding="utf-8") as f:
+    gt_file = Path(gt_path).expanduser() if gt_path else GT_FILE
+    if not gt_file.is_absolute() and gt_path:
+        gt_file = _ORIG_CWD / gt_file
+    if gt_file.exists():
+        with open(gt_file, encoding="utf-8") as f:
             gt = json.load(f)
         common = sorted(n for n in preds if n in gt)
         if common:
@@ -171,9 +175,9 @@ def run_input_mode(target: str, out_path: str | None, recursive: bool = True) ->
             print(f"匹配到 {len(common)} 张已标注样本：micro-F1 = {r['micro_f1']:.1%}"
                   f"（P={r['micro_precision']:.1%}, R={r['micro_recall']:.1%}）")
         else:
-            print("文件名对不上 samples/ground_truth.json，跳过 F1 评分。")
+            print(f"文件名对不上 {gt_file}，跳过 F1 评分。")
     else:
-        print("未提供 samples/ground_truth.json，跳过 F1 评分（只输出抽取结果）。")
+        print(f"未提供标注文件（{gt_file}），跳过 F1 评分（只输出抽取结果）。")
 
     if out_path:
         out = Path(out_path).expanduser()
@@ -193,10 +197,11 @@ def main():
     parser.add_argument("-i", "--input", help="任意图片/PDF 的文件或目录（免标注直跑，不算分）")
     parser.add_argument("-o", "--out", help="配合 --input：把抽取结果写入该 JSON 路径")
     parser.add_argument("--flat", action="store_true", help="配合 --input：只扫目录第一层，不递归")
+    parser.add_argument("--gt", help="配合 --input：指定标注 JSON（默认 samples/ground_truth.json）")
     args = parser.parse_args()
 
     if args.input:
-        return run_input_mode(args.input, args.out, recursive=not args.flat)
+        return run_input_mode(args.input, args.out, recursive=not args.flat, gt_path=args.gt)
 
     if not GT_FILE.exists():
         print(f"缺少标注文件：{GT_FILE}")

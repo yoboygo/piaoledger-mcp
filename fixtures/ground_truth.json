@@ -1,0 +1,47 @@
+{
+  "合成_数电普票_0001.png": {
+    "invoice_number": "99991234567890123456",
+    "issue_date": "2025-03-14",
+    "total_amount": 106.0,
+    "tax_amount": 6.0,
+    "seller_name": "示例智能科技有限公司",
+    "seller_tax_id": "SYNTH8901234567890",
+    "buyer_name": "样例数据服务有限公司"
+  },
+  "合成_数电专票_0002.pdf": {
+    "invoice_number": "99998765432109876543",
+    "issue_date": "2025-05-08",
+    "total_amount": 226.0,
+    "tax_amount": 26.0,
+    "seller_name": "示例信息技术有限公司",
+    "seller_tax_id": "SYNTH5678901234567",
+    "buyer_name": "样例商贸有限公司"
+  },
+  "合成_出租车票_0003.png": {
+    "invoice_number": "99999001",
+    "issue_date": "2025-04-02",
+    "total_amount": 45.2,
+    "tax_amount": null,
+    "seller_name": "示例出租汽车有限公司",
+    "seller_tax_id": "SYNTH2345678901234",
+    "buyer_name": "个人"
+  },
+  "合成_纸质专票扫描_0004.jpg": {
+    "invoice_number": "99999002",
+    "issue_date": "2024-11-21",
+    "total_amount": 318.0,
+    "tax_amount": 18.0,
+    "seller_name": "示例咨询服务有限公司",
+    "seller_tax_id": "SYNTH2345678901234",
+    "buyer_name": "样例科技有限公司"
+  },
+  "合成_免税普票_0005.png": {
+    "invoice_number": "99992345678901234567",
+    "issue_date": "2025-06-30",
+    "total_amount": 300.0,
+    "tax_amount": null,
+    "seller_name": "示例农产品销售有限公司",
+    "seller_tax_id": "SYNTH9012345678901",
+    "buyer_name": "样例餐饮管理有限公司"
+  }
+}

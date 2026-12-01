@@ -128,7 +128,13 @@ python eval_p2.py --input /path/to/发票.pdf
 python eval_p2.py -i /path/to/票据目录 -o 结果.json   # 目录自动扫描 + 三级去重
 python eval_p2.py -i /path/to/票据目录 --flat        # 只看第一层，不递归
 # 若文件名能对上 samples/ground_truth.json，会顺带输出这部分样本的 micro-F1
+
+# C. 仓库自带的脱敏（合成）样本包：没有真实票据也能跑通全链路
+python eval_p2.py -i fixtures --gt fixtures/ground_truth.json
 ```
+
+> `fixtures/` 里 5 张票全部由 `fixtures/make_fixtures.py` 绘制，票号/税号/公司名都是虚构的，
+> 只用来验证链路可跑通，**不能拿它的分数宣称精度**。详见 `fixtures/README.md`。
 
 ## 批量处理
 
